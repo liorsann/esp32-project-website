@@ -1,0 +1,17 @@
+{
+  "name": "esp32-mongo-server",
+  "version": "1.0.0",
+  "description": "Backend for ESP32 Smart Home",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "mongoose": "^8.3.4",
+    "ws": "^8.20.0"
+  }
+}
