@@ -90,46 +90,89 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`👉 ESP32 should POST to http://<YOUR_LOCAL_IP>:${PORT}/api/usage`);
 });
 
-// --- WebSocket Server ---
-const wss = new WebSocketServer({ server });
+// --- WebSocket Servers ---
+const wssEsp32 = new WebSocketServer({ noServer: true });
+const wssClients = new WebSocketServer({ noServer: true });
 
-let currentState = {
+let espState = {
+  temperature: 0,
+  lightValue: 0,
+  motion: false,
+  fanOn: false,
+  lightOn: false
+};
+
+let clientState = {
   mode: 'auto',
   fanOn: false,
   lightOn: false,
   r: 255,
   g: 255,
-  b: 255,
-  temperature: 0,
-  lightValue: 0,
-  motion: false
+  b: 255
 };
 
-wss.on('connection', (ws) => {
-  console.log('New WebSocket connection');
+wssEsp32.on('connection', (ws) => {
+  console.log('ESP32 Connected');
   
-  // Send current state to new client
-  ws.send(JSON.stringify(currentState));
+  // When ESP32 connects, send it the latest desired state
+  ws.send(JSON.stringify(clientState));
 
   ws.on('message', (message) => {
     try {
       const data = JSON.parse(message);
+      espState = { ...espState, ...data };
       
-      // Update our stored state
-      currentState = { ...currentState, ...data };
-      
-      // Broadcast the update to all other connected clients
-      wss.clients.forEach((client) => {
-        if (client !== ws && client.readyState === 1) { // WebSocket.OPEN = 1
-          client.send(JSON.stringify(data));
+      // Forward ESP state to all web clients
+      wssClients.clients.forEach((client) => {
+        if (client.readyState === 1) {
+          client.send(JSON.stringify({ type: 'esp_update', state: espState }));
         }
       });
-    } catch (err) {
-      console.error('Error parsing WS message:', err);
-    }
+    } catch (err) {}
   });
+  
+  ws.on('close', () => console.log('ESP32 Disconnected'));
+});
 
-  ws.on('close', () => {
-    console.log('WebSocket connection closed');
+wssClients.on('connection', (ws) => {
+  console.log('Web Client Connected');
+  
+  // Send current states
+  ws.send(JSON.stringify({ type: 'init', espState, clientState }));
+
+  ws.on('message', (message) => {
+    try {
+      const data = JSON.parse(message);
+      clientState = { ...clientState, ...data };
+      
+      // Forward command to ESP32
+      wssEsp32.clients.forEach((esp) => {
+        if (esp.readyState === 1) esp.send(JSON.stringify(data));
+      });
+      
+      // Forward new desired state to all OTHER web clients so they stay in sync
+      wssClients.clients.forEach((client) => {
+        if (client !== ws && client.readyState === 1) {
+          client.send(JSON.stringify({ type: 'client_update', state: clientState }));
+        }
+      });
+    } catch (err) {}
   });
+  
+  ws.on('close', () => console.log('Web Client Disconnected'));
+});
+
+server.on('upgrade', (request, socket, head) => {
+  const url = new URL(request.url, `http://${request.headers.host}`);
+  if (url.pathname === '/esp32') {
+    wssEsp32.handleUpgrade(request, socket, head, (ws) => {
+      wssEsp32.emit('connection', ws, request);
+    });
+  } else if (url.pathname === '/client') {
+    wssClients.handleUpgrade(request, socket, head, (ws) => {
+      wssClients.emit('connection', ws, request);
+    });
+  } else {
+    socket.destroy();
+  }
 });

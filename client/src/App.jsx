@@ -1,137 +1,13 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Fan, Lightbulb, Activity, Calendar, Clock, Thermometer, Sun, PersonStanding } from 'lucide-react';
+import { StatCard } from './components/StatCard';
+import { useSmartHome } from './hooks/useSmartHome';
 import './index.css';
 import './controls.css';
 
-const StatCard = ({ title, data, type, icon: Icon }) => {
-  return (
-    <div className={`stat-card ${type}`}>
-      <div className="card-title">
-        <Icon size={18} />
-        {title}
-      </div>
-      <div className="device-stats">
-        <div className="device-stat">
-          <div className="device-label fan">
-            <Fan size={14} /> Fan
-          </div>
-          <div className="device-value">{data?.fan?.toFixed(2) || '0.00'}m</div>
-        </div>
-        <div className="device-stat">
-          <div className="device-label light">
-            <Lightbulb size={14} /> Light
-          </div>
-          <div className="device-value">{data?.light?.toFixed(2) || '0.00'}m</div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 function App() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  // Real-time WebSocket State
-  const [liveState, setLiveState] = useState({
-    mode: 'auto',
-    fanOn: false,
-    lightOn: false,
-    r: 255,
-    g: 255,
-    b: 255,
-    temperature: 0,
-    lightValue: 0,
-    motion: false
-  });
-
-  const [espConnected, setEspConnected] = useState(false);
-  const wsRef = useRef(null);
-  const espTimeoutRef = useRef(null);
-
-  useEffect(() => {
-    // 1. Fetch historical stats
-    const fetchData = async () => {
-      try {
-        const res = await fetch('http://localhost:5000/api/stats');
-        if (!res.ok) throw new Error('Failed to fetch data');
-        const json = await res.json();
-
-        const formattedHistory = json.history.map(item => ({
-          time: new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          fan: item.fanMinutes,
-          light: item.lightMinutes
-        }));
-
-        setData({ ...json, history: formattedHistory });
-        setError(null);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
-    const interval = setInterval(fetchData, 5000);
-
-    // 2. Setup WebSocket for real-time control
-    const connectWS = () => {
-      const ws = new WebSocket('ws://localhost:5000');
-
-      ws.onopen = () => console.log('Connected to WS server');
-
-      ws.onmessage = (event) => {
-        try {
-          const stateUpdate = JSON.parse(event.data);
-          setLiveState(prev => ({ ...prev, ...stateUpdate }));
-
-          // If we receive state updates, the ESP32 is connected!
-          setEspConnected(true);
-
-          // Clear the previous timeout
-          if (espTimeoutRef.current) clearTimeout(espTimeoutRef.current);
-
-          // If we don't hear from ESP32 for 3 seconds, assume it disconnected
-          // (The ESP32 broadcasts every 1 second)
-          espTimeoutRef.current = setTimeout(() => {
-            setEspConnected(false);
-          }, 3000);
-
-        } catch (e) {
-          console.error("Failed to parse WS message", e);
-        }
-      };
-
-      ws.onclose = () => {
-        console.log('WS disconnected. Reconnecting in 3s...');
-        setEspConnected(false);
-        setTimeout(connectWS, 3000);
-      };
-
-      wsRef.current = ws;
-    };
-
-    connectWS();
-
-    return () => {
-      clearInterval(interval);
-      if (espTimeoutRef.current) clearTimeout(espTimeoutRef.current);
-      if (wsRef.current) wsRef.current.close();
-    };
-  }, []);
-
-  const sendCommand = (payload) => {
-    // Optimistically update UI
-    setLiveState(prev => ({ ...prev, ...payload }));
-
-    // Send to server
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(payload));
-    }
-  };
+  const { data, loading, error, espState, desiredState, espConnected, sendCommand } = useSmartHome();
 
   if (loading && !data) {
     return (
@@ -181,23 +57,23 @@ function App() {
           <div className="live-sensors">
             <div className="sensor-badge">
               <Thermometer size={16} color="#ef4444" />
-              {liveState.temperature.toFixed(1)}°C
+              {espState.temperature.toFixed(1)}°C
             </div>
             <div className="sensor-badge">
               <Sun size={16} color="#facc15" />
-              {liveState.lightValue}
+              {espState.lightValue}
             </div>
             <div className="sensor-badge">
-              <PersonStanding size={16} color={liveState.motion ? "#22c55e" : "#9ca3af"} />
-              {liveState.motion ? 'Motion' : 'Still'}
+              <PersonStanding size={16} color={espState.motion ? "#22c55e" : "#9ca3af"} />
+              {espState.motion ? 'Motion' : 'Still'}
             </div>
             <div className="sensor-badge" style={{ marginLeft: '0.5rem' }}>
-              <Fan size={16} color={liveState.fanOn ? "#38bdf8" : "#9ca3af"} />
-              {liveState.fanOn ? 'Fan ON' : 'Fan OFF'}
+              <Fan size={16} color={espState.fanOn ? "#38bdf8" : "#9ca3af"} />
+              {espState.fanOn ? 'Fan ON' : 'Fan OFF'}
             </div>
             <div className="sensor-badge">
-              <Lightbulb size={16} color={liveState.lightOn ? "#facc15" : "#9ca3af"} />
-              {liveState.lightOn ? 'Light ON' : 'Light OFF'}
+              <Lightbulb size={16} color={espState.lightOn ? "#facc15" : "#9ca3af"} />
+              {espState.lightOn ? 'Light ON' : 'Light OFF'}
             </div>
           </div>
         </div>
@@ -210,57 +86,57 @@ function App() {
               <input
                 type="checkbox"
                 style={{ display: 'none' }}
-                checked={liveState.mode === 'manual'}
+                checked={desiredState.mode === 'manual'}
                 onChange={(e) => sendCommand({ mode: e.target.checked ? 'manual' : 'auto' })}
               />
               <span className="toggle-slider"></span>
-              <span>{liveState.mode === 'manual' ? 'Manual Control' : 'Auto Pilot'}</span>
+              <span>{desiredState.mode === 'manual' ? 'Manual Control' : 'Auto Pilot'}</span>
             </label>
 
             <h3 style={{ marginTop: '1rem' }}>Fan Override</h3>
-            <label className="toggle-switch" style={{ opacity: liveState.mode === 'auto' ? 0.5 : 1, pointerEvents: liveState.mode === 'auto' ? 'none' : 'auto' }}>
+            <label className="toggle-switch" style={{ opacity: desiredState.mode === 'auto' ? 0.5 : 1, pointerEvents: desiredState.mode === 'auto' ? 'none' : 'auto' }}>
               <input
                 type="checkbox"
                 style={{ display: 'none' }}
-                checked={liveState.fanOn}
+                checked={desiredState.fanOn}
                 onChange={(e) => sendCommand({ fanOn: e.target.checked })}
               />
               <span className="toggle-slider"></span>
-              <span>Fan {liveState.fanOn ? 'ON' : 'OFF'}</span>
+              <span>Fan {desiredState.fanOn ? 'ON' : 'OFF'}</span>
             </label>
           </div>
 
           {/* RGB Light Controls */}
-          <div className="control-group" style={{ opacity: liveState.mode === 'auto' ? 0.5 : 1, pointerEvents: liveState.mode === 'auto' ? 'none' : 'auto' }}>
+          <div className="control-group" style={{ opacity: desiredState.mode === 'auto' ? 0.5 : 1, pointerEvents: desiredState.mode === 'auto' ? 'none' : 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3>RGB Lights</h3>
               <label className="toggle-switch">
                 <input
                   type="checkbox"
                   style={{ display: 'none' }}
-                  checked={liveState.lightOn}
+                  checked={desiredState.lightOn}
                   onChange={(e) => sendCommand({ lightOn: e.target.checked })}
                 />
                 <span className="toggle-slider"></span>
-                <span style={{ fontSize: '0.875rem' }}>Light {liveState.lightOn ? 'ON' : 'OFF'}</span>
+                <span style={{ fontSize: '0.875rem' }}>Light {desiredState.lightOn ? 'ON' : 'OFF'}</span>
               </label>
             </div>
 
             <div className="color-sliders">
               <div className="slider-row r">
                 <label style={{ color: '#ef4444' }}>R</label>
-                <input type="range" min="0" max="255" value={liveState.r} onChange={(e) => sendCommand({ r: parseInt(e.target.value) })} />
-                <span>{liveState.r}</span>
+                <input type="range" min="0" max="255" value={desiredState.r} onChange={(e) => sendCommand({ r: parseInt(e.target.value), g: desiredState.g, b: desiredState.b })} />
+                <span>{desiredState.r}</span>
               </div>
               <div className="slider-row g">
                 <label style={{ color: '#22c55e' }}>G</label>
-                <input type="range" min="0" max="255" value={liveState.g} onChange={(e) => sendCommand({ g: parseInt(e.target.value) })} />
-                <span>{liveState.g}</span>
+                <input type="range" min="0" max="255" value={desiredState.g} onChange={(e) => sendCommand({ r: desiredState.r, g: parseInt(e.target.value), b: desiredState.b })} />
+                <span>{desiredState.g}</span>
               </div>
               <div className="slider-row b">
                 <label style={{ color: '#3b82f6' }}>B</label>
-                <input type="range" min="0" max="255" value={liveState.b} onChange={(e) => sendCommand({ b: parseInt(e.target.value) })} />
-                <span>{liveState.b}</span>
+                <input type="range" min="0" max="255" value={desiredState.b} onChange={(e) => sendCommand({ r: desiredState.r, g: desiredState.g, b: parseInt(e.target.value) })} />
+                <span>{desiredState.b}</span>
               </div>
             </div>
 
@@ -269,8 +145,8 @@ function App() {
               height: '8px',
               borderRadius: '4px',
               marginTop: '0.5rem',
-              background: `rgb(${liveState.r}, ${liveState.g}, ${liveState.b})`,
-              boxShadow: `0 0 10px rgba(${liveState.r}, ${liveState.g}, ${liveState.b}, 0.5)`
+              background: `rgb(${desiredState.r}, ${desiredState.g}, ${desiredState.b})`,
+              boxShadow: `0 0 10px rgba(${desiredState.r}, ${desiredState.g}, ${desiredState.b}, 0.5)`
             }}></div>
           </div>
         </div>

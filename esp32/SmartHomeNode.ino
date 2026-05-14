@@ -127,7 +127,7 @@ void setup() {
   Serial.println(WiFi.localIP());
 
   // 3. Setup WebSocket
-  webSocket.begin(SERVER_IP, SERVER_PORT, "/");
+  webSocket.begin(SERVER_IP, SERVER_PORT, "/esp32");
   webSocket.onEvent(webSocketEvent);
   webSocket.setReconnectInterval(5000);
 
@@ -244,7 +244,7 @@ void loop() {
     doc["lightValue"] = lightValue;
     doc["motion"] = hasRecentMotion;
     // We also send back the current state so the UI stays perfectly synced
-    doc["mode"] = isAutoMode ? "auto" : "manual";
+    // Removed doc["mode"] to prevent race conditions with the web client
     doc["fanOn"] = isFanOn;
     doc["lightOn"] = isLightOn;
     
